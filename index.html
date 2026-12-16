@@ -1,0 +1,1833 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF 악보 → MusicXML AI 변환기</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.9/build/opensheetmusicdisplay.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f141c;
+      --bg-elev: #161d28;
+      --bg-panel: #1b2432;
+      --bg-input: #111720;
+      --border: rgba(255, 255, 255, 0.1);
+      --border-strong: rgba(255, 255, 255, 0.2);
+      --text: #eef2f7;
+      --text-dim: #9aa5b5;
+      --text-faint: #677487;
+      --accent: #e2b567;
+      --accent-hover: #f0c67d;
+      --accent-soft: rgba(226, 181, 103, 0.14);
+      --primary: #4d8dff;
+      --primary-hover: #679eff;
+      --danger: #f05252;
+      --danger-soft: rgba(240, 82, 82, 0.14);
+      --ok: #38c196;
+      --ok-soft: rgba(56, 193, 150, 0.14);
+      --shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+      --radius: 10px;
+      --mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.45;
+    }
+
+    button, input, select, textarea {
+      font-family: inherit;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* 상단 설정 및 내보내기 바 */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+      z-index: 20;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 200px;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(226, 181, 103, 0.35);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      margin: 0;
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .config-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      justify-content: flex-end;
+    }
+
+    .field-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 4px 8px;
+    }
+
+    .field-group label {
+      font-size: 11.5px;
+      color: var(--text-dim);
+      white-space: nowrap;
+    }
+
+    .field-group select,
+    .field-group input {
+      background: transparent;
+      border: none;
+      outline: none;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+
+    .field-group select option {
+      background: var(--bg-elev);
+      color: var(--text);
+    }
+
+    .input-model {
+      width: 170px;
+    }
+
+    .input-key {
+      width: 170px;
+      font-family: var(--mono);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-strong);
+      background: var(--bg-panel);
+      color: var(--text);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+      white-space: nowrap;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: #243042;
+      border-color: rgba(255, 255, 255, 0.3);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--primary-hover);
+      border-color: var(--primary-hover);
+    }
+
+    .btn-accent {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #16181d;
+    }
+
+    .btn-accent:hover:not(:disabled) {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .btn-danger {
+      background: var(--danger-soft);
+      border-color: rgba(240, 82, 82, 0.45);
+      color: #ff8f8f;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(240, 82, 82, 0.25);
+    }
+
+    .btn-sm {
+      padding: 5px 9px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+
+    /* 상태 배너 */
+    .status-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--bg-panel);
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      min-height: 40px;
+    }
+
+    .status-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid rgba(226, 181, 103, 0.25);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+      display: none;
+      flex-shrink: 0;
+    }
+
+    .spinner.active {
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .status-pill {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-dim);
+      flex-shrink: 0;
+    }
+
+    .status-pill.ok {
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+
+    .status-pill.err {
+      background: var(--danger-soft);
+      color: #ff8f8f;
+    }
+
+    .status-pill.busy {
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .status-msg {
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .status-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* 메인 좌우 분할 워크스페이스 */
+    .workspace {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1px;
+      background: var(--border);
+      min-height: 0;
+    }
+
+    .pane {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .pane-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 14px;
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .pane-title {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 700;
+      font-size: 13.5px;
+    }
+
+    .pane-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .pane-body {
+      flex: 1;
+      position: relative;
+      overflow: auto;
+      padding: 14px;
+      min-height: 0;
+    }
+
+    /* PDF 드롭존 및 뷰어 */
+    .dropzone {
+      border: 2px dashed var(--border-strong);
+      border-radius: var(--radius);
+      background: var(--bg-elev);
+      padding: 36px 20px;
+      text-align: center;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+      margin-bottom: 14px;
+    }
+
+    .dropzone.dragover {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+
+    .dropzone h3 {
+      margin: 0 0 6px;
+      font-size: 15px;
+    }
+
+    .dropzone p {
+      margin: 0;
+      color: var(--text-dim);
+      font-size: 12.5px;
+    }
+
+    .pdf-stage-wrap {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .pdf-stage-wrap.visible {
+      display: flex;
+    }
+
+    .canvas-container {
+      position: relative;
+      display: inline-block;
+      box-shadow: var(--shadow);
+      background: #ffffff;
+      border-radius: 4px;
+      overflow: hidden;
+      user-select: none;
+      touch-action: none;
+    }
+
+    #pdfCanvas {
+      display: block;
+      max-width: none;
+    }
+
+    #cropOverlay {
+      position: absolute;
+      inset: 0;
+      cursor: default;
+      pointer-events: none;
+    }
+
+    #cropOverlay.active {
+      pointer-events: auto;
+      cursor: crosshair;
+    }
+
+    .crop-rect {
+      position: absolute;
+      border: 2px solid #e2b567;
+      background: rgba(226, 181, 103, 0.18);
+      box-shadow: 0 0 0 9999px rgba(8, 11, 17, 0.42);
+      display: none;
+    }
+
+    .crop-rect.visible {
+      display: block;
+    }
+
+    .crop-badge {
+      position: absolute;
+      bottom: 4px;
+      right: 4px;
+      background: rgba(15, 20, 28, 0.85);
+      color: var(--accent);
+      font-family: var(--mono);
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .page-info {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--text-dim);
+      padding: 0 4px;
+    }
+
+    /* 우측 탭 */
+    .tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .tab-btn {
+      padding: 6px 11px;
+      border-radius: 7px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-dim);
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .tab-btn.active {
+      background: var(--accent-soft);
+      border-color: rgba(226, 181, 103, 0.35);
+      color: var(--accent);
+    }
+
+    .tab-panel {
+      display: none;
+      height: 100%;
+      flex-direction: column;
+      min-height: 0;
+    }
+
+    .tab-panel.active {
+      display: flex;
+    }
+
+    /* OSMD 악보 미리보기 */
+    .score-surface {
+      flex: 1;
+      overflow: auto;
+      background: #ffffff;
+      color: #111111;
+      border-radius: var(--radius);
+      padding: 16px;
+      box-shadow: var(--shadow);
+      min-height: 300px;
+    }
+
+    .score-empty {
+      height: 100%;
+      min-height: 280px;
+      display: grid;
+      place-items: center;
+      text-align: center;
+      color: #667085;
+      padding: 24px;
+    }
+
+    /* XML 코드 편집기 */
+    .xml-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .xml-meta {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-dim);
+    }
+
+    .xml-editor {
+      flex: 1;
+      width: 100%;
+      min-height: 360px;
+      background: var(--bg-input);
+      color: #d7e3f4;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius);
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+      resize: none;
+      outline: none;
+      tab-size: 2;
+    }
+
+    .xml-editor:focus {
+      border-color: var(--primary);
+    }
+
+    /* 변환 로그 */
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .stat-card {
+      background: var(--bg-elev);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+
+    .stat-card span {
+      display: block;
+      font-size: 11px;
+      color: var(--text-dim);
+    }
+
+    .stat-card strong {
+      display: block;
+      margin-top: 2px;
+      font-family: var(--mono);
+      font-size: 16px;
+      color: var(--accent);
+    }
+
+    .log-list {
+      flex: 1;
+      overflow: auto;
+      background: var(--bg-input);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px;
+      font-family: var(--mono);
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .log-item {
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.03);
+      border-left: 3px solid var(--text-faint);
+      word-break: break-word;
+    }
+
+    .log-item.info { border-left-color: var(--primary); }
+    .log-item.ok { border-left-color: var(--ok); }
+    .log-item.warn { border-left-color: var(--accent); }
+    .log-item.err { border-left-color: var(--danger); background: var(--danger-soft); }
+
+    .log-time {
+      color: var(--text-faint);
+      margin-right: 8px;
+    }
+
+    @media (max-width: 980px) {
+      .app {
+        height: auto;
+        min-height: 100vh;
+        overflow: auto;
+      }
+      .workspace {
+        grid-template-columns: 1fr;
+      }
+      .pane-body {
+        min-height: 440px;
+      }
+      .stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- 상단 설정 및 내보내기 바 -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">𝄞</div>
+        <div>
+          <h1>PDF 악보 → MusicXML AI 변환기</h1>
+          <p>고해상도 추출 · AI 비전 자동 채보 · OSMD 실시간 비교/수정</p>
+        </div>
+      </div>
+
+      <div class="config-bar">
+        <div class="field-group">
+          <label for="providerSelect">API</label>
+          <select id="providerSelect">
+            <option value="openai">OpenAI (GPT Vision)</option>
+            <option value="gemini">Google Gemini</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="custom">OpenAI 호환 커스텀</option>
+          </select>
+        </div>
+
+        <div class="field-group" id="customUrlGroup" style="display:none;">
+          <label for="customEndpoint">URL</label>
+          <input id="customEndpoint" type="text" placeholder="https://api.example.com/v1/chat/completions" style="width:210px;" />
+        </div>
+
+        <div class="field-group">
+          <label for="modelInput">모델</label>
+          <input id="modelInput" class="input-model" type="text" placeholder="gpt-4o" />
+        </div>
+
+        <div class="field-group">
+          <label for="apiKeyInput">API 키</label>
+          <input id="apiKeyInput" class="input-key" type="password" placeholder="sk-... 또는 AIza..." autocomplete="off" />
+          <button id="toggleKeyBtn" class="btn btn-sm" type="button" title="키 표시 전환">보기</button>
+        </div>
+
+        <button id="saveSettingsBtn" class="btn btn-sm" type="button">설정 저장</button>
+        <button id="loadSampleBtn" class="btn btn-sm" type="button">샘플 불러오기</button>
+        <button id="downloadXmlBtn" class="btn btn-accent btn-sm" type="button" disabled>.xml 다운로드</button>
+      </div>
+    </header>
+
+    <!-- 진행 상태 및 취소 바 -->
+    <div class="status-bar">
+      <div class="status-left">
+        <span id="spinner" class="spinner"></span>
+        <span id="statusPill" class="status-pill">대기</span>
+        <span id="statusMsg" class="status-msg">PDF 악보 파일을 올리거나 '샘플 불러오기'를 눌러 시작하세요.</span>
+      </div>
+      <div class="status-actions">
+        <button id="retryBtn" class="btn btn-sm" type="button" style="display:none;">다시 시도</button>
+        <button id="cancelBtn" class="btn btn-danger btn-sm" type="button" disabled>작업 취소</button>
+      </div>
+    </div>
+
+    <!-- 좌/우 분할 워크스페이스 -->
+    <main class="workspace">
+      <!-- 좌측: 원본 PDF 페이지 뷰어 -->
+      <section class="pane">
+        <div class="pane-head">
+          <div class="pane-title">
+            <span>원본 PDF 악보</span>
+            <span id="pdfFileName" class="page-info"></span>
+          </div>
+          <div class="pane-controls">
+            <label class="btn btn-sm" for="pdfFileInput">PDF 선택</label>
+            <input id="pdfFileInput" type="file" accept="application/pdf,.pdf" hidden />
+
+            <button id="prevPageBtn" class="btn btn-sm" type="button" disabled>◀</button>
+            <span id="pageIndicator" class="page-info">0 / 0</span>
+            <button id="nextPageBtn" class="btn btn-sm" type="button" disabled>▶</button>
+
+            <button id="pdfZoomOutBtn" class="btn btn-sm" type="button" disabled>−</button>
+            <span id="pdfZoomLabel" class="page-info">100%</span>
+            <button id="pdfZoomInBtn" class="btn btn-sm" type="button" disabled>+</button>
+
+            <button id="cropModeBtn" class="btn btn-sm" type="button" disabled>영역 선택(크롭)</button>
+            <button id="clearCropBtn" class="btn btn-sm" type="button" style="display:none;">선택 해제</button>
+
+            <button id="convertPageBtn" class="btn btn-primary btn-sm" type="button" disabled>현재 페이지 변환</button>
+            <button id="convertAllBtn" class="btn btn-accent btn-sm" type="button" disabled>전체 페이지 변환</button>
+          </div>
+        </div>
+
+        <div class="pane-body" id="pdfPaneBody">
+          <div id="dropzone" class="dropzone">
+            <h3>여기에 악보 PDF 파일을 끌어다 놓거나 클릭하세요</h3>
+            <p>고해상도(2.8x) 이미지 추출 후 외부 AI 비전이 자동으로 MusicXML(.xml)을 생성합니다.</p>
+          </div>
+
+          <div id="pdfStageWrap" class="pdf-stage-wrap">
+            <div class="canvas-container" id="canvasContainer">
+              <canvas id="pdfCanvas"></canvas>
+              <div id="cropOverlay">
+                <div id="cropRect" class="crop-rect">
+                  <span id="cropBadge" class="crop-badge">0×0</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 우측: 악보 미리보기 / XML 코드 편집 / 변환 로그 -->
+      <section class="pane">
+        <div class="pane-head">
+          <div class="tabs">
+            <button class="tab-btn active" type="button" data-tab="preview">악보 미리보기</button>
+            <button class="tab-btn" type="button" data-tab="xml">XML 코드 편집</button>
+            <button class="tab-btn" type="button" data-tab="logs">변환 로그</button>
+          </div>
+
+          <div class="pane-controls" id="previewControls">
+            <button id="scoreZoomOutBtn" class="btn btn-sm" type="button" disabled>악보 −</button>
+            <span id="scoreZoomLabel" class="page-info">100%</span>
+            <button id="scoreZoomInBtn" class="btn btn-sm" type="button" disabled>악보 +</button>
+          </div>
+        </div>
+
+        <div class="pane-body">
+          <!-- [악보 미리보기] 탭 -->
+          <div id="tab-preview" class="tab-panel active">
+            <div id="osmdContainer" class="score-surface">
+              <div class="score-empty">
+                <div>
+                  <strong>변환된 악보가 여기에 표시됩니다</strong>
+                  <p style="margin:6px 0 0;font-size:12.5px;">PDF 페이지를 변환하거나 상단의 '샘플 불러오기'를 눌러 보세요.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- [XML 코드 편집] 탭 -->
+          <div id="tab-xml" class="tab-panel">
+            <div class="xml-toolbar">
+              <span id="xmlMeta" class="xml-meta">코드 없음</span>
+              <div style="display:flex;gap:6px;">
+                <button id="formatXmlBtn" class="btn btn-sm" type="button" disabled>들여쓰기 정리</button>
+                <button id="rerenderXmlBtn" class="btn btn-primary btn-sm" type="button" disabled>악보 다시 그리기</button>
+              </div>
+            </div>
+            <textarea id="xmlEditor" class="xml-editor" spellcheck="false" placeholder="생성된 MusicXML(&lt;score-partwise version=&quot;3.1&quot;&gt;) 코드가 여기에 표시됩니다. 직접 수정한 뒤 '악보 다시 그리기'를 눌러 반영하세요."></textarea>
+          </div>
+
+          <!-- [변환 로그] 탭 -->
+          <div id="tab-logs" class="tab-panel">
+            <div class="stats-grid">
+              <div class="stat-card">
+                <span>파트 수</span>
+                <strong id="statParts">0</strong>
+              </div>
+              <div class="stat-card">
+                <span>총 마디 수</span>
+                <strong id="statMeasures">0</strong>
+              </div>
+              <div class="stat-card">
+                <span>음표 수</span>
+                <strong id="statNotes">0</strong>
+              </div>
+              <div class="stat-card">
+                <span>쉼표 수</span>
+                <strong id="statRests">0</strong>
+              </div>
+            </div>
+            <div id="logList" class="log-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      if (window.pdfjsLib) {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      }
+
+      const STORAGE_KEY = "pdf_musicxml_ai_settings_v1";
+      const DEFAULT_MODELS = {
+        openai: "gpt-4o",
+        gemini: "gemini-2.5-flash",
+        anthropic: "claude-sonnet-4-20250514",
+        custom: "gpt-4o"
+      };
+
+      const SAMPLE_MUSICXML = `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 3.1 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
+<score-partwise version="3.1">
+  <work>
+    <work-title>아르페지오 연습곡 (샘플 악보)</work-title>
+  </work>
+  <identification>
+    <creator type="composer">Sample Score</creator>
+    <encoding>
+      <software>PDF to MusicXML AI Studio</software>
+    </encoding>
+  </identification>
+  <part-list>
+    <score-part id="P1">
+      <part-name>Classical Guitar</part-name>
+    </score-part>
+  </part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>2</divisions>
+        <key>
+          <fifths>0</fifths>
+        </key>
+        <time>
+          <beats>4</beats>
+          <beat-type>4</beat-type>
+        </time>
+        <clef>
+          <sign>G</sign>
+          <line>2</line>
+        </clef>
+      </attributes>
+      <direction placement="above">
+        <direction-type>
+          <metronome>
+            <beat-unit>quarter</beat-unit>
+            <per-minute>96</per-minute>
+          </metronome>
+        </direction-type>
+        <sound tempo="96"/>
+      </direction>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+    </measure>
+    <measure number="2">
+      <note>
+        <pitch><step>A</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>F</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>D</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <rest/>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+    </measure>
+    <measure number="3">
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><type>eighth</type>
+      </note>
+      <note>
+        <pitch><step>A</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>1</voice><type>eighth</type>
+      </note>
+      <note>
+        <pitch><step>B</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>C</step><octave>5</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch>
+        <duration>2</duration><voice>1</voice><type>quarter</type>
+      </note>
+    </measure>
+    <measure number="4">
+      <note>
+        <pitch><step>E</step><octave>4</octave></pitch>
+        <duration>4</duration><voice>1</voice><type>half</type>
+      </note>
+      <note>
+        <pitch><step>C</step><octave>4</octave></pitch>
+        <duration>4</duration><voice>1</voice><type>half</type>
+      </note>
+      <barline location="right">
+        <bar-style>light-heavy</bar-style>
+      </barline>
+    </measure>
+  </part>
+</score-partwise>`;
+
+      const state = {
+        pdfDoc: null,
+        pdfFileName: "score",
+        currentPage: 1,
+        totalPages: 0,
+        pdfZoom: 1.0,
+        scoreZoom: 1.0,
+        cropMode: false,
+        cropBox: null,
+        isDraggingCrop: false,
+        dragStart: null,
+        currentXml: "",
+        osmd: null,
+        isBusy: false,
+        abortController: null,
+        lastRetryAction: null
+      };
+
+      const el = {
+        providerSelect: document.getElementById("providerSelect"),
+        customUrlGroup: document.getElementById("customUrlGroup"),
+        customEndpoint: document.getElementById("customEndpoint"),
+        modelInput: document.getElementById("modelInput"),
+        apiKeyInput: document.getElementById("apiKeyInput"),
+        toggleKeyBtn: document.getElementById("toggleKeyBtn"),
+        saveSettingsBtn: document.getElementById("saveSettingsBtn"),
+        loadSampleBtn: document.getElementById("loadSampleBtn"),
+        downloadXmlBtn: document.getElementById("downloadXmlBtn"),
+
+        spinner: document.getElementById("spinner"),
+        statusPill: document.getElementById("statusPill"),
+        statusMsg: document.getElementById("statusMsg"),
+        retryBtn: document.getElementById("retryBtn"),
+        cancelBtn: document.getElementById("cancelBtn"),
+
+        pdfFileInput: document.getElementById("pdfFileInput"),
+        pdfFileName: document.getElementById("pdfFileName"),
+        prevPageBtn: document.getElementById("prevPageBtn"),
+        nextPageBtn: document.getElementById("nextPageBtn"),
+        pageIndicator: document.getElementById("pageIndicator"),
+        pdfZoomOutBtn: document.getElementById("pdfZoomOutBtn"),
+        pdfZoomInBtn: document.getElementById("pdfZoomInBtn"),
+        pdfZoomLabel: document.getElementById("pdfZoomLabel"),
+        cropModeBtn: document.getElementById("cropModeBtn"),
+        clearCropBtn: document.getElementById("clearCropBtn"),
+        convertPageBtn: document.getElementById("convertPageBtn"),
+        convertAllBtn: document.getElementById("convertAllBtn"),
+
+        dropzone: document.getElementById("dropzone"),
+        pdfStageWrap: document.getElementById("pdfStageWrap"),
+        canvasContainer: document.getElementById("canvasContainer"),
+        pdfCanvas: document.getElementById("pdfCanvas"),
+        cropOverlay: document.getElementById("cropOverlay"),
+        cropRect: document.getElementById("cropRect"),
+        cropBadge: document.getElementById("cropBadge"),
+
+        tabButtons: document.querySelectorAll(".tab-btn"),
+        tabPanels: document.querySelectorAll(".tab-panel"),
+        previewControls: document.getElementById("previewControls"),
+        scoreZoomOutBtn: document.getElementById("scoreZoomOutBtn"),
+        scoreZoomInBtn: document.getElementById("scoreZoomInBtn"),
+        scoreZoomLabel: document.getElementById("scoreZoomLabel"),
+        osmdContainer: document.getElementById("osmdContainer"),
+
+        xmlEditor: document.getElementById("xmlEditor"),
+        xmlMeta: document.getElementById("xmlMeta"),
+        formatXmlBtn: document.getElementById("formatXmlBtn"),
+        rerenderXmlBtn: document.getElementById("rerenderXmlBtn"),
+
+        statParts: document.getElementById("statParts"),
+        statMeasures: document.getElementById("statMeasures"),
+        statNotes: document.getElementById("statNotes"),
+        statRests: document.getElementById("statRests"),
+        logList: document.getElementById("logList")
+      };
+
+      function nowTime() {
+        const d = new Date();
+        return d.toTimeString().slice(0, 8);
+      }
+
+      function addLog(level, message) {
+        const div = document.createElement("div");
+        div.className = "log-item " + level;
+        const timeSpan = document.createElement("span");
+        timeSpan.className = "log-time";
+        timeSpan.textContent = "[" + nowTime() + "]";
+        const textSpan = document.createElement("span");
+        textSpan.textContent = message;
+        div.appendChild(timeSpan);
+        div.appendChild(textSpan);
+        el.logList.prepend(div);
+      }
+
+      function setStatus(kind, pillText, message, options) {
+        const opts = options || {};
+        el.statusPill.className = "status-pill" + (kind ? " " + kind : "");
+        el.statusPill.textContent = pillText;
+        el.statusMsg.textContent = message;
+        el.spinner.classList.toggle("active", kind === "busy");
+        el.retryBtn.style.display = opts.canRetry ? "inline-flex" : "none";
+      }
+
+      function setBusy(busy) {
+        state.isBusy = busy;
+        el.cancelBtn.disabled = !busy;
+        updateControlStates();
+      }
+
+      function updateControlStates() {
+        const hasPdf = !!state.pdfDoc;
+        const hasXml = !!state.currentXml.trim();
+
+        el.prevPageBtn.disabled = !hasPdf || state.isBusy || state.currentPage <= 1;
+        el.nextPageBtn.disabled = !hasPdf || state.isBusy || state.currentPage >= state.totalPages;
+        el.pdfZoomOutBtn.disabled = !hasPdf || state.pdfZoom <= 0.4;
+        el.pdfZoomInBtn.disabled = !hasPdf || state.pdfZoom >= 2.5;
+        el.cropModeBtn.disabled = !hasPdf || state.isBusy;
+        el.convertPageBtn.disabled = !hasPdf || state.isBusy;
+        el.convertAllBtn.disabled = !hasPdf || state.isBusy;
+
+        el.downloadXmlBtn.disabled = !hasXml;
+        el.scoreZoomOutBtn.disabled = !hasXml || state.scoreZoom <= 0.4;
+        el.scoreZoomInBtn.disabled = !hasXml || state.scoreZoom >= 2.0;
+        el.formatXmlBtn.disabled = !el.xmlEditor.value.trim();
+        el.rerenderXmlBtn.disabled = !el.xmlEditor.value.trim();
+      }
+
+      /* ---------------- 설정 저장/불러오기 ---------------- */
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed.provider) el.providerSelect.value = parsed.provider;
+            if (parsed.model) el.modelInput.value = parsed.model;
+            if (parsed.apiKey) el.apiKeyInput.value = parsed.apiKey;
+            if (parsed.customEndpoint) el.customEndpoint.value = parsed.customEndpoint;
+          }
+        } catch (err) {
+          addLog("warn", "저장된 설정을 불러오는 중 오류가 발생했습니다: " + err.message);
+        }
+        syncProviderUI(false);
+      }
+
+      function syncProviderUI(overwriteModel) {
+        const provider = el.providerSelect.value;
+        el.customUrlGroup.style.display = provider === "custom" ? "flex" : "none";
+        if (overwriteModel || !el.modelInput.value.trim()) {
+          el.modelInput.value = DEFAULT_MODELS[provider] || "gpt-4o";
+        }
+      }
+
+      function saveSettings(showToast) {
+        const data = {
+          provider: el.providerSelect.value,
+          model: el.modelInput.value.trim(),
+          apiKey: el.apiKeyInput.value.trim(),
+          customEndpoint: el.customEndpoint.value.trim()
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+        if (showToast) {
+          addLog("info", "API 설정을 브라우저 localStorage에 저장했습니다 (" + data.provider + " / " + (data.model || "기본값") + ").");
+          setStatus("ok", "저장됨", "API 설정이 저장되었습니다.");
+        }
+      }
+
+      el.providerSelect.addEventListener("change", () => {
+        syncProviderUI(true);
+        saveSettings(false);
+      });
+
+      el.toggleKeyBtn.addEventListener("click", () => {
+        const isPw = el.apiKeyInput.type === "password";
+        el.apiKeyInput.type = isPw ? "text" : "password";
+        el.toggleKeyBtn.textContent = isPw ? "숨김" : "보기";
+      });
+
+      el.saveSettingsBtn.addEventListener("click", () => saveSettings(true));
+
+      /* ---------------- 탭 전환 ---------------- */
+      el.tabButtons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const target = btn.dataset.tab;
+          el.tabButtons.forEach((b) => b.classList.toggle("active", b === btn));
+          el.tabPanels.forEach((p) => p.classList.toggle("active", p.id === "tab-" + target));
+          el.previewControls.style.display = target === "preview" ? "flex" : "none";
+        });
+      });
+
+      /* ---------------- PDF 로드 및 렌더링 ---------------- */
+      async function loadPdfFile(file) {
+        if (!file || (!file.type.includes("pdf") && !file.name.toLowerCase().endsWith(".pdf"))) {
+          setStatus("err", "오류", "PDF 파일(.pdf)만 업로드할 수 있습니다.");
+          return;
+        }
+        if (!window.pdfjsLib) {
+          setStatus("err", "오류", "PDF.js 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인하세요.");
+          return;
+        }
+
+        try {
+          setBusy(true);
+          setStatus("busy", "불러오는 중", "PDF 파일을 읽고 있습니다: " + file.name);
+          const buffer = await file.arrayBuffer();
+          const loadingTask = window.pdfjsLib.getDocument({ data: buffer });
+          const doc = await loadingTask.promise;
+
+          state.pdfDoc = doc;
+          state.pdfFileName = file.name.replace(/\.pdf$/i, "");
+          state.totalPages = doc.numPages;
+          state.currentPage = 1;
+          state.cropBox = null;
+          clearCropVisual();
+
+          el.pdfFileName.textContent = file.name;
+          el.dropzone.style.display = "none";
+          el.pdfStageWrap.classList.add("visible");
+
+          await renderPdfPage(1);
+          addLog("ok", "PDF 로드 완료: " + file.name + " (총 " + doc.numPages + "페이지)");
+          setStatus("ok", "준비됨", "PDF 로드 완료 (" + doc.numPages + "페이지). 변환 버튼을 눌러 AI 분석을 시작하세요.");
+        } catch (err) {
+          addLog("err", "PDF 로드 실패: " + err.message);
+          setStatus("err", "오류", "PDF 파일을 열지 못했습니다: " + err.message);
+        } finally {
+          setBusy(false);
+        }
+      }
+
+      async function renderPdfPage(pageNum) {
+        if (!state.pdfDoc) return;
+        const page = await state.pdfDoc.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1.35 * state.pdfZoom });
+        const canvas = el.pdfCanvas;
+        const ctx = canvas.getContext("2d");
+
+        canvas.width = Math.floor(viewport.width);
+        canvas.height = Math.floor(viewport.height);
+
+        await page.render({ canvasContext: ctx, viewport: viewport }).promise;
+        el.pageIndicator.textContent = pageNum + " / " + state.totalPages;
+        el.pdfZoomLabel.textContent = Math.round(state.pdfZoom * 100) + "%";
+        updateControlStates();
+      }
+
+      async function extractHighResPagePng(pageNum, cropRatioBox) {
+        const page = await state.pdfDoc.getPage(pageNum);
+        // 음표·임시표·점음표 인식을 위한 고해상도(2.8x) 추출
+        const scale = 2.8;
+        const viewport = page.getViewport({ scale: scale });
+
+        const offCanvas = document.createElement("canvas");
+        offCanvas.width = Math.floor(viewport.width);
+        offCanvas.height = Math.floor(viewport.height);
+        const offCtx = offCanvas.getContext("2d");
+        offCtx.fillStyle = "#ffffff";
+        offCtx.fillRect(0, 0, offCanvas.width, offCanvas.height);
+
+        await page.render({ canvasContext: offCtx, viewport: viewport }).promise;
+
+        if (cropRatioBox && cropRatioBox.w > 0.02 && cropRatioBox.h > 0.02) {
+          const sx = Math.floor(cropRatioBox.x * offCanvas.width);
+          const sy = Math.floor(cropRatioBox.y * offCanvas.height);
+          const sw = Math.max(1, Math.floor(cropRatioBox.w * offCanvas.width));
+          const sh = Math.max(1, Math.floor(cropRatioBox.h * offCanvas.height));
+
+          const cropCanvas = document.createElement("canvas");
+          cropCanvas.width = sw;
+          cropCanvas.height = sh;
+          const cropCtx = cropCanvas.getContext("2d");
+          cropCtx.fillStyle = "#ffffff";
+          cropCtx.fillRect(0, 0, sw, sh);
+          cropCtx.drawImage(offCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          return cropCanvas.toDataURL("image/png");
+        }
+
+        return offCanvas.toDataURL("image/png");
+      }
+
+      /* ---------------- 크롭(영역 선택) ---------------- */
+      function clearCropVisual() {
+        state.cropBox = null;
+        el.cropRect.classList.remove("visible");
+        el.clearCropBtn.style.display = "none";
+        el.convertPageBtn.textContent = "현재 페이지 변환";
+      }
+
+      el.cropModeBtn.addEventListener("click", () => {
+        state.cropMode = !state.cropMode;
+        el.cropOverlay.classList.toggle("active", state.cropMode);
+        el.cropModeBtn.classList.toggle("btn-accent", state.cropMode);
+        el.cropModeBtn.textContent = state.cropMode ? "영역 선택 중…" : "영역 선택(크롭)";
+      });
+
+      el.clearCropBtn.addEventListener("click", () => {
+        clearCropVisual();
+        addLog("info", "선택한 크롭 영역을 해제했습니다.");
+      });
+
+      function getPointerPos(evt) {
+        const rect = el.cropOverlay.getBoundingClientRect();
+        const clientX = evt.touches ? evt.touches[0].clientX : evt.clientX;
+        const clientY = evt.touches ? evt.touches[0].clientY : evt.clientY;
+        const x = Math.max(0, Math.min(rect.width, clientX - rect.left));
+        const y = Math.max(0, Math.min(rect.height, clientY - rect.top));
+        return { x, y, width: rect.width, height: rect.height };
+      }
+
+      function onCropStart(evt) {
+        if (!state.cropMode) return;
+        evt.preventDefault();
+        state.isDraggingCrop = true;
+        state.dragStart = getPointerPos(evt);
+        el.cropRect.classList.add("visible");
+        el.cropRect.style.left = state.dragStart.x + "px";
+        el.cropRect.style.top = state.dragStart.y + "px";
+        el.cropRect.style.width = "0px";
+        el.cropRect.style.height = "0px";
+      }
+
+      function onCropMove(evt) {
+        if (!state.isDraggingCrop || !state.dragStart) return;
+        evt.preventDefault();
+        const cur = getPointerPos(evt);
+        const left = Math.min(state.dragStart.x, cur.x);
+        const top = Math.min(state.dragStart.y, cur.y);
+        const w = Math.abs(cur.x - state.dragStart.x);
+        const h = Math.abs(cur.y - state.dragStart.y);
+
+        el.cropRect.style.left = left + "px";
+        el.cropRect.style.top = top + "px";
+        el.cropRect.style.width = w + "px";
+        el.cropRect.style.height = h + "px";
+        el.cropBadge.textContent = Math.round(w) + "×" + Math.round(h);
+      }
+
+      function onCropEnd() {
+        if (!state.isDraggingCrop) return;
+        state.isDraggingCrop = false;
+        const rect = el.cropOverlay.getBoundingClientRect();
+        const left = parseFloat(el.cropRect.style.left) || 0;
+        const top = parseFloat(el.cropRect.style.top) || 0;
+        const w = parseFloat(el.cropRect.style.width) || 0;
+        const h = parseFloat(el.cropRect.style.height) || 0;
+
+        if (w < 16 || h < 16 || rect.width === 0 || rect.height === 0) {
+          clearCropVisual();
+          return;
+        }
+
+        state.cropBox = {
+          x: left / rect.width,
+          y: top / rect.height,
+          w: w / rect.width,
+          h: h / rect.height
+        };
+        el.clearCropBtn.style.display = "inline-flex";
+        el.convertPageBtn.textContent = "선택 영역 변환";
+
+        state.cropMode = false;
+        el.cropOverlay.classList.remove("active");
+        el.cropModeBtn.classList.remove("btn-accent");
+        el.cropModeBtn.textContent = "영역 선택(크롭)";
+        addLog("info", "분석 영역이 선택되었습니다 (" + Math.round(state.cropBox.w * 100) + "% × " + Math.round(state.cropBox.h * 100) + "%).");
+      }
+
+      el.cropOverlay.addEventListener("mousedown", onCropStart);
+      window.addEventListener("mousemove", onCropMove);
+      window.addEventListener("mouseup", onCropEnd);
+      el.cropOverlay.addEventListener("touchstart", onCropStart, { passive: false });
+      window.addEventListener("touchmove", onCropMove, { passive: false });
+      window.addEventListener("touchend", onCropEnd);
+
+      /* ---------------- 드래그 & 드롭 / 페이지 / 줌 ---------------- */
+      el.pdfFileInput.addEventListener("change", (e) => {
+        if (e.target.files && e.target.files[0]) {
+          loadPdfFile(e.target.files[0]);
+          e.target.value = "";
+        }
+      });
+
+      el.dropzone.addEventListener("click", () => el.pdfFileInput.click());
+      el.dropzone.addEventListener("dragover", (e) => {
+        e.preventDefault();
+        el.dropzone.classList.add("dragover");
+      });
+      el.dropzone.addEventListener("dragleave", () => el.dropzone.classList.remove("dragover"));
+      el.dropzone.addEventListener("drop", (e) => {
+        e.preventDefault();
+        el.dropzone.classList.remove("dragover");
+        if (e.dataTransfer.files && e.dataTransfer.files[0]) {
+          loadPdfFile(e.dataTransfer.files[0]);
+        }
+      });
+
+      el.prevPageBtn.addEventListener("click", async () => {
+        if (state.currentPage > 1) {
+          state.currentPage -= 1;
+          clearCropVisual();
+          await renderPdfPage(state.currentPage);
+        }
+      });
+
+      el.nextPageBtn.addEventListener("click", async () => {
+        if (state.currentPage < state.totalPages) {
+          state.currentPage += 1;
+          clearCropVisual();
+          await renderPdfPage(state.currentPage);
+        }
+      });
+
+      el.pdfZoomOutBtn.addEventListener("click", async () => {
+        state.pdfZoom = Math.max(0.4, Math.round((state.pdfZoom - 0.15) * 100) / 100);
+        clearCropVisual();
+        await renderPdfPage(state.currentPage);
+      });
+
+      el.pdfZoomInBtn.addEventListener("click", async () => {
+        state.pdfZoom = Math.min(2.5, Math.round((state.pdfZoom + 0.15) * 100) / 100);
+        clearCropVisual();
+        await renderPdfPage(state.currentPage);
+      });
+
+      /* ---------------- AI 비전 프롬프트 & 호출 ---------------- */
+      function buildVisionPrompt(pageNum, totalPages, isCropped) {
+        const scopeText = isCropped
+          ? "이 이미지는 악보의 특정 구간을 잘라낸 영역입니다."
+          : `이 이미지는 악보의 ${pageNum}/${totalPages} 페이지입니다.`;
+
+        return [
+          "당신은 전문 악보 채보(OMR) 및 MusicXML 3.1 엔지니어입니다.",
+          scopeText,
+          "이미지의 오선, 음표, 쉼표, 박자, 조표, 음자리표, 임시표, 다성부/양손 보표 구조를 정확히 판독해 표준 <score-partwise version=\"3.1\"> 형식의 MusicXML을 생성하세요.",
+          "",
+          "[필수 출력 규칙]",
+          "1. 마크다운 코드 블록(```xml 등)이나 앞뒤 설명 문장 없이 순수 XML 코드만 반환하세요. 첫 글자는 반드시 '<'로 시작하고 마지막은 '</score-partwise>'로 끝나야 합니다.",
+          "2. 조표(<fifths>), 박자(<beats>, <beat-type>), 음자리표(<clef>), 템포(<direction> 및 <sound tempo=\"...\"/>), 음높이(<step>, <alter>, <octave>), 음표 길이(<duration>, <type>), 쉼표(<rest/>), 임시표(<accidental>), 다성부/양손 보표(<voice>, <staff>, <backup>)를 일관성 있게 작성하세요.",
+          "3. 모든 마디에서 <divisions> 값을 기준으로 주 성부(voice 1)의 음표·쉼표 duration 총합이 해당 마디 박자(divisions * beats * 4 / beat-type)와 정확히 일치하도록 구성하세요.",
+          "4. 화음(동시에 울리는 음)은 두 번째 음부터 <chord/> 태그를 반드시 포함하고, 점음표는 <dot/> 태그와 그에 맞는 duration(1.5배)을 지정하세요.",
+          "5. 모든 XML 태그는 여닫힘이 정확해야 하며, 문법 오류가 없어야 합니다."
+        ].join("\n");
+      }
+
+      async function callVisionApi(dataUrl, promptText, signal) {
+        const provider = el.providerSelect.value;
+        const apiKey = el.apiKeyInput.value.trim();
+        const model = el.modelInput.value.trim() || DEFAULT_MODELS[provider];
+
+        if (!apiKey) {
+          throw new Error("상단에 외부 AI 비전 API 키를 먼저 입력해 주세요.");
+        }
+
+        const base64Data = dataUrl.split(",")[1];
+        const mimeType = "image/png";
+
+        if (provider === "openai" || provider === "custom") {
+          const endpoint = provider === "custom"
+            ? el.customEndpoint.value.trim()
+            : "https://api.openai.com/v1/chat/completions";
+
+          if (!endpoint) {
+            throw new Error("커스텀 API 엔드포인트 URL을 입력해 주세요.");
+          }
+
+          const res = await fetch(endpoint, {
+            method: "POST",
+            signal,
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": "Bearer " + apiKey
+            },
+            body: JSON.stringify({
+              model: model,
+              temperature: 0.1,
+              max_tokens: 8192,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    { type: "text", text: promptText },
+                    { type: "image_url", image_url: { url: dataUrl, detail: "high" } }
+                  ]
+                }
+              ]
+            })
+          });
+
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error((json.error && json.error.message) || ("API 요청 실패 (HTTP " + res.status + ")"));
+          }
+          const content = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+          if (!content) {
+            throw new Error("API 응답에 텍스트가 비어 있습니다.");
+          }
+          return content;
+        }
+
+        if (provider === "gemini") {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          const res = await fetch(endpoint, {
+            method: "POST",
+            signal,
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: promptText },
+                    { inline_data: { mime_type: mimeType, data: base64Data } }
+                  ]
+                }
+              ],
+              generationConfig: {
+                temperature: 0.1,
+                maxOutputTokens: 8192
+              }
+            })
+          });
+
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error((json.error && json.error.message) || ("Gemini API 요청 실패 (HTTP " + res.status + ")"));
+          }
+          const parts = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts;
+          const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+          if (!text) {
+            throw new Error("Gemini 응답이 비어 있습니다.");
+          }
+          return text;
+        }
+
+        if (provider === "anthropic") {
+          const res = await fetch("https://api.anthropic.com/v1/messages", {
+            method: "POST",
+            signal,
+            headers: {
+              "Content-Type": "application/json",
+              "x-api-key": apiKey,
+              "anthropic-version": "2023-06-01",
+              "anthropic-dangerous-direct-browser-access": "true"
+            },
+            body: JSON.stringify({
+              model: model,
+              max_tokens: 8192,
+              temperature: 0.1,
+              messages: [
+                {
+                  role: "user",
+                  content: [
+                    {
+                      type: "image",
+                      source: {
+                        type: "base64",
+                        media_type: mimeType,
+                        data: base64Data
+                      }
+                    },
+                    { type: "text", text: promptText }
+                  ]
+                }
+              ]
+            })
+          });
+
+          const json = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error((json.error && json.error.message) || ("Claude API 요청 실패 (HTTP " + res.status + ")"));
+          }
+          const blocks = json.content;
+          const text = Array.isArray(blocks) ? blocks.map((b) => b.text || "").join("") : "";
+          if (!text) {
+            throw new Error("Claude 응답이 비어 있습니다.");
+          }
+          return text;
+        }
+
+        throw new Error("지원하지 않는 API 공급자입니다.");
+      }
+
+      /* ---------------- XML 추출 / 검증 / 병합 ---------------- */
+      function extractPureXml(rawText) {
+        let cleaned = String(rawText || "").trim();
+        cleaned = cleaned.replace(/^```(?:xml|musicxml)?\s*/i, "").replace(/\s*```$/i, "").trim();
+
+        const declIdx = cleaned.indexOf("<?xml");
+        const rootIdx = cleaned.indexOf("<score-partwise");
+        const startIdx = declIdx !== -1 && (rootIdx === -1 || declIdx < rootIdx) ? declIdx : rootIdx;
+        const endIdx = cleaned.lastIndexOf("</score-partwise>");
+
+        if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+          cleaned = cleaned.slice(startIdx, endIdx + "</score-partwise>".length);
+        }
+
+        if (!cleaned.startsWith("<?xml")) {
+          cleaned = '<?xml version="1.0" encoding="UTF-8"?>\n' + cleaned;
+        }
+        return cleaned;
+      }
+
+      function validateMusicXml(xmlText) {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(xmlText, "application/xml");
+        const parseErr = doc.querySelector("parsererror");
+        if (parseErr) {
+          throw new Error("XML 문법 오류: " + parseErr.textContent.replace(/\s+/g, " ").trim().slice(0, 220));
+        }
+
+        const root = doc.documentElement;
+        if (!root || root.nodeName !== "score-partwise") {
+          throw new Error("루트 태그가 <score-partwise>가 아닙니다.");
+        }
+
+        const parts = doc.querySelectorAll("part");
+        const measures = doc.querySelectorAll("measure");
+        if (!parts.length || !measures.length) {
+          throw new Error("<part> 또는 <measure> 요소가 누락되어 있습니다.");
+        }
+
+        const notes = doc.querySelectorAll("note");
+        const rests = doc.querySelectorAll("note > rest");
+        return {
+          doc,
+          partsCount: parts.length,
+          measuresCount: measures.length,
+          notesCount: Math.max(0, notes.length - rests.length),
+          restsCount: rests.length
+        };
+      }
+
+      function mergePageXmlDocuments(xmlStrings) {
+        if (xmlStrings.length === 1) return xmlStrings[0];
+        const parser = new DOMParser();
+        const baseDoc = parser.parseFromString(xmlStrings[0], "application/xml");
+        const baseParts = Array.from(baseDoc.querySelectorAll("part"));
+        if (!baseParts.length) return xmlStrings[0];
+
+        let measureOffset = baseParts[0].querySelectorAll("measure").length;
+
+        for (let i = 1; i < xmlStrings.length; i++) {
+          const nextDoc = parser.parseFromString(xmlStrings[i], "application/xml");
+          const nextParts = Array.from(nextDoc.querySelectorAll("part"));
+
+          baseParts.forEach((basePart, pIdx) => {
+            const targetNextPart = nextParts[pIdx] || nextParts[0];
+            if (!targetNextPart) return;
+            const nextMeasures = Array.from(targetNextPart.querySelectorAll("measure"));
+            nextMeasures.forEach((m, mIdx) => {
+              const imported = baseDoc.importNode(m, true);
+              imported.setAttribute("number", String(measureOffset + mIdx + 1));
+              basePart.appendChild(imported);
+            });
+          });
+
+          const addedCount = nextParts[0] ? nextParts[0].querySelectorAll("measure").length : 0;
+          measureOffset += addedCount;
+        }
+
+        const serializer = new XMLSerializer();
+        let merged = serializer.serializeToString(baseDoc);
+        if (!merged.startsWith("<?xml")) {
+          merged = '<?xml version="1.0" encoding="UTF-8"?>\n' + merged;
+        }
+        return merged;
+      }
+
+      /* ---------------- OSMD 렌더링 및 상태 반영 ---------------- */
+      async function applyAndRenderXml(xmlText, sourceLabel) {
+        const stats = validateMusicXml(xmlText);
+
+        state.currentXml = xmlText;
+        el.xmlEditor.value = xmlText;
+        el.xmlMeta.textContent =
+          `${xmlText.length.toLocaleString()}자 · ${stats.measuresCount}마디 · ${stats.notesCount}음표`;
+
+        el.statParts.textContent = stats.partsCount;
+        el.statMeasures.textContent = stats.measuresCount;
+        el.statNotes.textContent = stats.notesCount;
+        el.statRests.textContent = stats.restsCount;
+
+        if (!window.opensheetmusicdisplay) {
+          throw new Error("OpenSheetMusicDisplay 라이브러리를 불러오지 못했습니다.");
+        }
+
+        el.osmdContainer.innerHTML = "";
+        const osmd = new window.opensheetmusicdisplay.OpenSheetMusicDisplay(el.osmdContainer, {
+          autoResize: true,
+          backend: "svg",
+          drawTitle: true,
+          drawComposer: true,
+          drawPartNames: true
+        });
+        state.osmd = osmd;
+
+        await osmd.load(xmlText);
+        osmd.Zoom = state.scoreZoom;
+        osmd.render();
+
+        el.scoreZoomLabel.textContent = Math.round(state.scoreZoom * 100) + "%";
+        updateControlStates();
+        addLog("ok", `${sourceLabel} 렌더링 완료 (파트 ${stats.partsCount}, 마디 ${stats.measuresCount}, 음표 ${stats.notesCount}, 쉼표 ${stats.restsCount})`);
+      }
+
+      /* ---------------- 변환 실행 ---------------- */
+      async function runSinglePageConversion() {
+        if (!state.pdfDoc || state.isBusy) return;
+        saveSettings(false);
+        state.lastRetryAction = runSinglePageConversion;
+
+        const controller = new AbortController();
+        state.abortController = controller;
+        setBusy(true);
+
+        try {
+          const isCropped = !!state.cropBox;
+          setStatus("busy", "1/3 추출 중", `${state.currentPage}페이지 고해상도 이미지를 추출하고 있습니다...`);
+          const dataUrl = await extractHighResPagePng(state.currentPage, state.cropBox);
+
+          if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+          setStatus("busy", "2/3 AI 분석 중", "외부 AI 비전이 악보를 판독해 MusicXML을 생성하고 있습니다...");
+          addLog("info", `${state.currentPage}페이지${isCropped ? "(선택 영역)" : ""} AI 비전 분석 요청 시작`);
+
+          const raw = await callVisionApi(
+            dataUrl,
+            buildVisionPrompt(state.currentPage, state.totalPages, isCropped),
+            controller.signal
+          );
+
+          setStatus("busy", "3/3 렌더링 중", "생성된 MusicXML을 검증하고 악보로 그리고 있습니다...");
+          const xml = extractPureXml(raw);
+          el.xmlEditor.value = xml;
+          await applyAndRenderXml(xml, `${state.currentPage}페이지 변환`);
+
+          setStatus("ok", "변환 완료", `${state.currentPage}페이지 MusicXML 변환 및 악보 렌더링이 완료되었습니다.`);
+        } catch (err) {
+          if (err.name === "AbortError") {
+            addLog("warn", "사용자가 변환 작업을 취소했습니다.");
+            setStatus("", "취소됨", "변환 작업이 취소되었습니다.");
+          } else {
+            addLog("err", "변환 오류: " + err.message);
+            setStatus("err", "오류 발생", err.message, { canRetry: true });
+          }
+        } finally {
+          state.abortController = null;
+          setBusy(false);
+        }
+      }
+
+      async function runAllPagesConversion() {
+        if (!state.pdfDoc || state.isBusy) return;
+        saveSettings(false);
+        state.lastRetryAction = runAllPagesConversion;
+
+        const controller = new AbortController();
+        state.abortController = controller;
+        setBusy(true);
+
+        const pageXmls = [];
+        try {
+          for (let p = 1; p <= state.totalPages; p++) {
+            if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
+            setStatus("busy", `${p}/${state.totalPages} 추출`, `${p}페이지 고해상도 이미지를 추출하고 있습니다...`);
+            const dataUrl = await extractHighResPagePng(p, null);
+
+            setStatus("busy", `${p}/${state.totalPages} 분석`, `${p}페이지를 AI 비전으로 분석하고 있습니다...`);
+            addLog("info", `전체 변환 진행 중: ${p}/${state.totalPages}페이지 요청`);
+            const raw = await callVisionApi(dataUrl, buildVisionPrompt(p, state.totalPages, false), controller.signal);
+            const xml = extractPureXml(raw);
+            validateMusicXml(xml);
+            pageXmls.push(xml);
+          }
+
+          setStatus("busy", "병합 중", "전체 페이지의 마디를 하나로 합쳐 악보를 그리고 있습니다...");
+          const mergedXml = mergePageXmlDocuments(pageXmls);
+          el.xmlEditor.value = mergedXml;
+          await applyAndRenderXml(mergedXml, `전체 ${state.totalPages}페이지 변환`);
+
+          setStatus("ok", "전체 완료", `총 ${state.totalPages}페이지 변환 및 통합 렌더링이 완료되었습니다.`);
+        } catch (err) {
+          if (err.name === "AbortError") {
+            addLog("warn", "사용자가 전체 페이지 변환을 취소했습니다.");
+            setStatus("", "취소됨", "전체 페이지 변환이 취소되었습니다.");
+          } else {
+            addLog("err", "전체 변환 오류: " + err.message);
+            setStatus("err", "오류 발생", err.message, { canRetry: true });
+          }
+        } finally {
+          state.abortController = null;
+          setBusy(false);
+        }
+      }
+
+      el.convertPageBtn.addEventListener("click", runSinglePageConversion);
+      el.convertAllBtn.addEventListener("click", runAllPagesConversion);
+      el.cancelBtn.addEventListener("click", () => {
+        if (state.abortController) {
+          state.abortController.abort();
+        }
+      });
+      el.retryBtn.addEventListener("click", () => {
+        if (typeof state.lastRetryAction === "function") {
+          state.lastRetryAction();
+        }
+      });
+
+      /* ---------------- 샘플 / XML 편집 / 다운로드 / 악보 줌 ---------------- */
+      el.loadSampleBtn.addEventListener("click", async () => {
+        try {
+          setStatus("busy", "샘플 로드", "내장 샘플 MusicXML 악보를 렌더링하고 있습니다...");
+          await applyAndRenderXml(SAMPLE_MUSICXML, "샘플 악보");
+          setStatus("ok", "샘플 로드됨", "API 키 없이 테스트 가능한 샘플 악보를 불러왔습니다.");
+        } catch (err) {
+          addLog("err", "샘플 로드 오류: " + err.message);
+          setStatus("err", "오류", err.message);
+        }
+      });
+
+      el.rerenderXmlBtn.addEventListener("click", async () => {
+        try {
+          const edited = extractPureXml(el.xmlEditor.value);
+          setStatus("busy", "다시 그리기", "수정한 XML을 검증하고 악보를 다시 그리고 있습니다...");
+          await applyAndRenderXml(edited, "XML 수동 수정");
+          setStatus("ok", "반영 완료", "수정한 XML 코드로 악보를 다시 그렸습니다.");
+        } catch (err) {
+          addLog("err", "XML 파싱/렌더링 오류: " + err.message);
+          setStatus("err", "XML 오류", err.message);
+        }
+      });
+
+      el.formatXmlBtn.addEventListener("click", () => {
+        try {
+          const raw = el.xmlEditor.value.trim();
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(raw, "application/xml");
+          if (doc.querySelector("parsererror")) {
+            throw new Error("유효하지 않은 XML이라 정리할 수 없습니다.");
+          }
+          const serialized = new XMLSerializer().serializeToString(doc);
+          const reg = /(>)(<)(\/*)/g;
+          const formatted = serialized.replace(reg, "$1\n$2$3");
+          let pad = 0;
+          const lines = formatted.split("\n").map((node) => {
+            let indent = 0;
+            if (node.match(/.+<\/\w[^>]*>$/)) {
+              indent = 0;
+            } else if (node.match(/^<\/\w/) && pad > 0) {
+              pad -= 1;
+            } else if (node.match(/^<\w([^>]*[^/])?>.*$/)) {
+              indent = 1;
+            }
+            const out = "  ".repeat(pad) + node;
+            pad += indent;
+            return out;
+          });
+          el.xmlEditor.value = lines.join("\n");
+          addLog("info", "XML 코드 들여쓰기를 정리했습니다.");
+        } catch (err) {
+          addLog("err", err.message);
+          setStatus("err", "정리 실패", err.message);
+        }
+      });
+
+      el.xmlEditor.addEventListener("input", updateControlStates);
+
+      el.scoreZoomOutBtn.addEventListener("click", () => {
+        if (!state.osmd) return;
+        state.scoreZoom = Math.max(0.4, Math.round((state.scoreZoom - 0.15) * 100) / 100);
+        state.osmd.Zoom = state.scoreZoom;
+        state.osmd.render();
+        el.scoreZoomLabel.textContent = Math.round(state.scoreZoom * 100) + "%";
+        updateControlStates();
+      });
+
+      el.scoreZoomInBtn.addEventListener("click", () => {
+        if (!state.osmd) return;
+        state.scoreZoom = Math.min(2.0, Math.round((state.scoreZoom + 0.15) * 100) / 100);
+        state.osmd.Zoom = state.scoreZoom;
+        state.osmd.render();
+        el.scoreZoomLabel.textContent = Math.round(state.scoreZoom * 100) + "%";
+        updateControlStates();
+      });
+
+      el.downloadXmlBtn.addEventListener("click", () => {
+        const xml = el.xmlEditor.value.trim() || state.currentXml;
+        if (!xml) return;
+        const blob = new Blob([xml], { type: "application/vnd.recordare.musicxml+xml;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = (state.pdfFileName || "score") + ".xml";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        addLog("ok", "MusicXML 파일을 다운로드했습니다: " + a.download);
+      });
+
+      loadSettings();
+      updateControlStates();
+      addLog("info", "애플리케이션이 준비되었습니다.");
+    })();
+  </script>
+</body>
+</html>

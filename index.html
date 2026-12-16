@@ -636,8 +636,10 @@
         <div class="field-group">
           <label for="providerSelect">API</label>
           <select id="providerSelect">
+            <option value="gemini" selected>Google Gemini (무료 티어)</option>
+            <option value="groq">Groq Vision (무료 티어)</option>
+            <option value="openrouter">OpenRouter (무료 모델)</option>
             <option value="openai">OpenAI (GPT Vision)</option>
-            <option value="gemini">Google Gemini</option>
             <option value="anthropic">Anthropic Claude</option>
             <option value="custom">OpenAI 호환 커스텀</option>
           </select>
@@ -650,13 +652,14 @@
 
         <div class="field-group">
           <label for="modelInput">모델</label>
-          <input id="modelInput" class="input-model" type="text" placeholder="gpt-4o" />
+          <input id="modelInput" class="input-model" type="text" placeholder="gemini-2.5-flash" />
         </div>
 
         <div class="field-group">
           <label for="apiKeyInput">API 키</label>
-          <input id="apiKeyInput" class="input-key" type="password" placeholder="sk-... 또는 AIza..." autocomplete="off" />
+          <input id="apiKeyInput" class="input-key" type="password" placeholder="AIza... (무료 키)" autocomplete="off" />
           <button id="toggleKeyBtn" class="btn btn-sm" type="button" title="키 표시 전환">보기</button>
+          <a id="freeKeyLink" class="btn btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">무료 키 발급↗</a>
         </div>
 
         <button id="saveSettingsBtn" class="btn btn-sm" type="button">설정 저장</button>
@@ -805,10 +808,20 @@
 
       const STORAGE_KEY = "pdf_musicxml_ai_settings_v1";
       const DEFAULT_MODELS = {
-        openai: "gpt-4o",
         gemini: "gemini-2.5-flash",
+        groq: "meta-llama/llama-4-scout-17b-16e-instruct",
+        openrouter: "qwen/qwen2.5-vl-72b-instruct:free",
+        openai: "gpt-4o",
         anthropic: "claude-sonnet-4-20250514",
         custom: "gpt-4o"
+      };
+      const KEY_PORTALS = {
+        gemini: { url: "https://aistudio.google.com/apikey", label: "무료 키 발급↗", placeholder: "AIza... (Google AI Studio)" },
+        groq: { url: "https://console.groq.com/keys", label: "무료 키 발급↗", placeholder: "gsk_... (Groq)" },
+        openrouter: { url: "https://openrouter.ai/keys", label: "무료 키 발급↗", placeholder: "sk-or-... (OpenRouter)" },
+        openai: { url: "https://platform.openai.com/api-keys", label: "키 발급↗", placeholder: "sk-... (OpenAI)" },
+        anthropic: { url: "https://console.anthropic.com/settings/keys", label: "키 발급↗", placeholder: "sk-ant-... (Claude)" },
+        custom: { url: "", label: "", placeholder: "API 키 입력" }
       };
 
       const SAMPLE_MUSICXML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -951,6 +964,7 @@
         modelInput: document.getElementById("modelInput"),
         apiKeyInput: document.getElementById("apiKeyInput"),
         toggleKeyBtn: document.getElementById("toggleKeyBtn"),
+        freeKeyLink: document.getElementById("freeKeyLink"),
         saveSettingsBtn: document.getElementById("saveSettingsBtn"),
         loadSampleBtn: document.getElementById("loadSampleBtn"),
         downloadXmlBtn: document.getElementById("downloadXmlBtn"),
@@ -1075,7 +1089,16 @@
         const provider = el.providerSelect.value;
         el.customUrlGroup.style.display = provider === "custom" ? "flex" : "none";
         if (overwriteModel || !el.modelInput.value.trim()) {
-          el.modelInput.value = DEFAULT_MODELS[provider] || "gpt-4o";
+          el.modelInput.value = DEFAULT_MODELS[provider] || "gemini-2.5-flash";
+        }
+        const portal = KEY_PORTALS[provider] || KEY_PORTALS.gemini;
+        el.apiKeyInput.placeholder = portal.placeholder;
+        if (portal.url) {
+          el.freeKeyLink.href = portal.url;
+          el.freeKeyLink.textContent = portal.label;
+          el.freeKeyLink.style.display = "inline-flex";
+        } else {
+          el.freeKeyLink.style.display = "none";
         }
       }
 
@@ -1382,22 +1405,33 @@
         const base64Data = dataUrl.split(",")[1];
         const mimeType = "image/png";
 
-        if (provider === "openai" || provider === "custom") {
-          const endpoint = provider === "custom"
-            ? el.customEndpoint.value.trim()
-            : "https://api.openai.com/v1/chat/completions";
+        if (provider === "openai" || provider === "groq" || provider === "openrouter" || provider === "custom") {
+          let endpoint = "https://api.openai.com/v1/chat/completions";
+          if (provider === "groq") {
+            endpoint = "https://api.groq.com/openai/v1/chat/completions";
+          } else if (provider === "openrouter") {
+            endpoint = "https://openrouter.ai/api/v1/chat/completions";
+          } else if (provider === "custom") {
+            endpoint = el.customEndpoint.value.trim();
+          }
 
           if (!endpoint) {
             throw new Error("커스텀 API 엔드포인트 URL을 입력해 주세요.");
           }
 
+          const headers = {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + apiKey
+          };
+          if (provider === "openrouter") {
+            headers["HTTP-Referer"] = window.location.href;
+            headers["X-Title"] = "PDF to MusicXML AI Studio";
+          }
+
           const res = await fetch(endpoint, {
             method: "POST",
             signal,
-            headers: {
-              "Content-Type": "application/json",
-              "Authorization": "Bearer " + apiKey
-            },
+            headers,
             body: JSON.stringify({
               model: model,
               temperature: 0.1,

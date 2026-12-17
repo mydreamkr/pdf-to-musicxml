@@ -652,7 +652,7 @@
 
         <div class="field-group">
           <label for="modelInput">모델</label>
-          <input id="modelInput" class="input-model" type="text" placeholder="gemini-2.5-flash" />
+          <input id="modelInput" class="input-model" type="text" placeholder="gemini-3.5-flash-lite" />
         </div>
 
         <div class="field-group">
@@ -808,7 +808,7 @@
 
       const STORAGE_KEY = "pdf_musicxml_ai_settings_v1";
       const DEFAULT_MODELS = {
-        gemini: "gemini-2.5-flash",
+        gemini: "gemini-3.5-flash-lite",
         groq: "meta-llama/llama-4-scout-17b-16e-instruct",
         openrouter: "qwen/qwen2.5-vl-72b-instruct:free",
         openai: "gpt-4o",
@@ -1089,7 +1089,7 @@
         const provider = el.providerSelect.value;
         el.customUrlGroup.style.display = provider === "custom" ? "flex" : "none";
         if (overwriteModel || !el.modelInput.value.trim()) {
-          el.modelInput.value = DEFAULT_MODELS[provider] || "gemini-2.5-flash";
+          el.modelInput.value = DEFAULT_MODELS[provider] || "gemini-3.5-flash-lite";
         }
         const portal = KEY_PORTALS[provider] || KEY_PORTALS.gemini;
         el.apiKeyInput.placeholder = portal.placeholder;

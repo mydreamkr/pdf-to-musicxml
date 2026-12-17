@@ -1493,7 +1493,7 @@
                 ],
                 generationConfig: {
                   temperature: 0.1,
-                  maxOutputTokens: 8192
+                  maxOutputTokens: 65536
                 }
               })
             });
@@ -1574,11 +1574,25 @@
         const declIdx = cleaned.indexOf("<?xml");
         const rootIdx = cleaned.indexOf("<score-partwise");
         const startIdx = declIdx !== -1 && (rootIdx === -1 || declIdx < rootIdx) ? declIdx : rootIdx;
-        const endIdx = cleaned.lastIndexOf("</score-partwise>");
-
-        if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-          cleaned = cleaned.slice(startIdx, endIdx + "</score-partwise>".length);
+        if (startIdx > 0) {
+          cleaned = cleaned.slice(startIdx);
         }
+
+        const endIdx = cleaned.lastIndexOf("</score-partwise>");
+        if (endIdx !== -1) {
+          cleaned = cleaned.slice(0, endIdx + "</score-partwise>".length);
+        } else {
+          // 출력이 중간에 끊긴 경우 마지막 온전한 </measure>까지 살리고 닫는 태그 복구
+          const lastMeasureEnd = cleaned.lastIndexOf("</measure>");
+          if (lastMeasureEnd !== -1) {
+            cleaned = cleaned.slice(0, lastMeasureEnd + "</measure>".length);
+            if (!/<\/part>\s*$/i.test(cleaned)) cleaned += "\n  </part>";
+            cleaned += "\n</score-partwise>";
+          }
+        }
+
+        // 이스케이프되지 않은 단독 & 문자 보정
+        cleaned = cleaned.replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/g, "&amp;");
 
         if (!cleaned.startsWith("<?xml")) {
           cleaned = '<?xml version="1.0" encoding="UTF-8"?>\n' + cleaned;

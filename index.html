@@ -1075,7 +1075,9 @@
           if (raw) {
             const parsed = JSON.parse(raw);
             if (parsed.provider) el.providerSelect.value = parsed.provider;
-            if (parsed.model) el.modelInput.value = parsed.model;
+            if (parsed.model) {
+              el.modelInput.value = parsed.model === "gemini-2.5-flash" ? "gemini-3.5-flash-lite" : parsed.model;
+            }
             if (parsed.apiKey) el.apiKeyInput.value = parsed.apiKey;
             if (parsed.customEndpoint) el.customEndpoint.value = parsed.customEndpoint;
           }

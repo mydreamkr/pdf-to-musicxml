@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PDF 악보 → MusicXML AI 변환기</title>
+  <title>PDF 악보 → MusicXML AI 변환기 (v1.0)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.9/build/opensheetmusicdisplay.min.js"></script>
   <style>
@@ -627,7 +627,7 @@
       <div class="brand">
         <div class="brand-icon">𝄞</div>
         <div>
-          <h1>PDF 악보 → MusicXML AI 변환기</h1>
+          <h1>PDF 악보 → MusicXML AI 변환기 (v1.0)</h1>
           <p>고해상도 추출 · AI 비전 자동 채보 · OSMD 실시간 비교/수정</p>
         </div>
       </div>
@@ -1387,9 +1387,10 @@
           "[필수 출력 규칙]",
           "1. 마크다운 코드 블록(```xml 등)이나 앞뒤 설명 문장 없이 순수 XML 코드만 반환하세요. 첫 글자는 반드시 '<'로 시작하고 마지막은 '</score-partwise>'로 끝나야 합니다.",
           "2. 조표(<fifths>), 박자(<beats>, <beat-type>), 음자리표(<clef>), 템포(<direction> 및 <sound tempo=\"...\"/>), 음높이(<step>, <alter>, <octave>), 음표 길이(<duration>, <type>), 쉼표(<rest/>), 임시표(<accidental>), 다성부/양손 보표(<voice>, <staff>, <backup>)를 일관성 있게 작성하세요.",
-          "3. 모든 마디에서 <divisions> 값을 기준으로 주 성부(voice 1)의 음표·쉼표 duration 총합이 해당 마디 박자(divisions * beats * 4 / beat-type)와 정확히 일치하도록 구성하세요.",
-          "4. 화음(동시에 울리는 음)은 두 번째 음부터 <chord/> 태그를 반드시 포함하고, 점음표는 <dot/> 태그와 그에 맞는 duration(1.5배)을 지정하세요.",
-          "5. 모든 XML 태그는 여닫힘이 정확해야 하며, 문법 오류가 없어야 합니다."
+          "3. <divisions>는 소수점이 나오지 않도록 4 또는 8 같은 정수를 사용하고, 모든 <duration>은 1 이상의 정수(<grace/> 제외)로 적으세요. <type>에는 반드시 MusicXML 표준 값(whole, half, quarter, eighth, 16th, 32nd, 64th)만 사용하세요.",
+          "4. 모든 마디에서 <divisions> 값을 기준으로 주 성부(voice 1)의 음표·쉼표 duration 총합이 해당 마디 박자(divisions * beats * 4 / beat-type)와 정확히 일치하도록 구성하세요.",
+          "5. 화음(동시에 울리는 음)은 두 번째 음부터 <chord/> 태그를 반드시 포함하고, 점음표는 <dot/> 태그와 그에 맞는 정수 duration(1.5배)을 지정하세요.",
+          "6. 모든 XML 태그는 여닫힘이 정확해야 하며, 문법 오류가 없어야 합니다."
         ].join("\n");
       }
 
@@ -1627,8 +1628,151 @@
         return merged;
       }
 
+      function sanitizeMusicXmlDurations(xmlText) {
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(xmlText, "application/xml");
+        if (doc.querySelector("parsererror")) return { xml: xmlText, fixedCount: 0 };
+
+        const TYPE_MAP = {
+          "1": "whole", "semibreve": "whole", "whole": "whole",
+          "2": "half", "minim": "half", "half": "half",
+          "4": "quarter", "crotchet": "quarter", "quarter": "quarter",
+          "8": "eighth", "quaver": "eighth", "eighth": "eighth",
+          "16": "16th", "sixteenth": "16th", "semiquaver": "16th", "16th": "16th",
+          "32": "32nd", "thirty-second": "32nd", "demisemiquaver": "32nd", "32nd": "32nd",
+          "64": "64th", "sixty-fourth": "64th", "hemidemisemiquaver": "64th", "64th": "64th"
+        };
+        const TYPE_BEATS = {
+          "whole": 4, "half": 2, "quarter": 1, "eighth": 0.5,
+          "16th": 0.25, "32nd": 0.125, "64th": 0.0625
+        };
+
+        let fixedCount = 0;
+        const parts = doc.querySelectorAll("part");
+        parts.forEach((part) => {
+          let divisions = 4;
+          let beats = 4;
+          let beatType = 4;
+
+          const measures = part.querySelectorAll("measure");
+          measures.forEach((measure) => {
+            const divEl = measure.querySelector("attributes > divisions");
+            if (divEl) {
+              const parsedDiv = parseInt(divEl.textContent.trim(), 10);
+              if (Number.isFinite(parsedDiv) && parsedDiv > 0) {
+                divisions = parsedDiv;
+              } else {
+                divEl.textContent = String(divisions);
+                fixedCount++;
+              }
+            }
+            const beatsEl = measure.querySelector("attributes > time > beats");
+            const beatTypeEl = measure.querySelector("attributes > time > beat-type");
+            if (beatsEl && beatTypeEl) {
+              const b = parseInt(beatsEl.textContent.trim(), 10);
+              const bt = parseInt(beatTypeEl.textContent.trim(), 10);
+              if (Number.isFinite(b) && b > 0) beats = b;
+              if (Number.isFinite(bt) && bt > 0) beatType = bt;
+            }
+
+            const notes = measure.querySelectorAll("note");
+            notes.forEach((note) => {
+              const isGrace = !!note.querySelector("grace");
+              let typeEl = note.querySelector("type");
+              let normType = "";
+
+              if (typeEl) {
+                let rawType = typeEl.textContent.trim().toLowerCase();
+                let hadDotPrefix = false;
+                if (/^dotted[\s_-]+/.test(rawType)) {
+                  rawType = rawType.replace(/^dotted[\s_-]+/, "");
+                  hadDotPrefix = true;
+                }
+                normType = TYPE_MAP[rawType] || "";
+                if (normType && normType !== typeEl.textContent.trim()) {
+                  typeEl.textContent = normType;
+                  fixedCount++;
+                }
+                if (hadDotPrefix && !note.querySelector("dot")) {
+                  const dotEl = doc.createElement("dot");
+                  typeEl.insertAdjacentElement("afterend", dotEl);
+                  fixedCount++;
+                }
+              }
+
+              if (isGrace) return;
+
+              let durEl = note.querySelector("duration");
+              const rawDur = durEl ? Number(durEl.textContent.trim()) : NaN;
+              const isValidIntDur = Number.isFinite(rawDur) && rawDur > 0 && Number.isInteger(rawDur);
+              const restEl = note.querySelector("rest");
+              const isFullMeasureRest = !!(restEl && restEl.getAttribute("measure") === "yes");
+
+              if (!normType) {
+                if (isFullMeasureRest) {
+                  normType = "whole";
+                } else if (Number.isFinite(rawDur) && rawDur > 0) {
+                  const ratio = rawDur / divisions;
+                  let best = "quarter";
+                  let bestDiff = Infinity;
+                  Object.keys(TYPE_BEATS).forEach((k) => {
+                    const d = Math.abs(TYPE_BEATS[k] - ratio);
+                    if (d < bestDiff) {
+                      bestDiff = d;
+                      best = k;
+                    }
+                  });
+                  normType = best;
+                } else {
+                  normType = "quarter";
+                }
+                if (!typeEl) {
+                  typeEl = doc.createElement("type");
+                  const voiceEl = note.querySelector("voice");
+                  if (voiceEl && voiceEl.parentNode === note) {
+                    voiceEl.insertAdjacentElement("afterend", typeEl);
+                  } else {
+                    note.appendChild(typeEl);
+                  }
+                }
+                typeEl.textContent = normType;
+                fixedCount++;
+              }
+
+              if (!isValidIntDur) {
+                const dotCount = note.querySelectorAll("dot").length;
+                const dotMul = dotCount === 1 ? 1.5 : (dotCount === 2 ? 1.75 : 1);
+                let calcDur = isFullMeasureRest
+                  ? Math.round(divisions * beats * (4 / beatType))
+                  : Math.round(divisions * (TYPE_BEATS[normType] || 1) * dotMul);
+                if (!Number.isFinite(calcDur) || calcDur < 1) calcDur = 1;
+
+                if (!durEl) {
+                  durEl = doc.createElement("duration");
+                  note.appendChild(durEl);
+                }
+                durEl.textContent = String(calcDur);
+                fixedCount++;
+              }
+            });
+          });
+        });
+
+        if (!fixedCount) return { xml: xmlText, fixedCount: 0 };
+        let out = new XMLSerializer().serializeToString(doc);
+        if (!out.startsWith("<?xml")) {
+          out = '<?xml version="1.0" encoding="UTF-8"?>\n' + out;
+        }
+        return { xml: out, fixedCount };
+      }
+
       /* ---------------- OSMD 렌더링 및 상태 반영 ---------------- */
       async function applyAndRenderXml(xmlText, sourceLabel) {
+        const sanitized = sanitizeMusicXmlDurations(xmlText);
+        if (sanitized.fixedCount > 0) {
+          xmlText = sanitized.xml;
+          addLog("warn", `음표 길이/타입 불일치 ${sanitized.fixedCount}건을 자동 보정했습니다.`);
+        }
         const stats = validateMusicXml(xmlText);
 
         state.currentXml = xmlText;

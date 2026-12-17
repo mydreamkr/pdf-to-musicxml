@@ -6,6 +6,7 @@
   <title>PDF 악보 → MusicXML AI 변환기 (v1.0)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/opensheetmusicdisplay@1.8.9/build/opensheetmusicdisplay.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/soundfont-player@0.12.0/dist/soundfont-player.min.js"></script>
   <style>
     :root {
       --bg: #0f141c;
@@ -739,6 +740,19 @@
           </div>
 
           <div class="pane-controls" id="previewControls">
+            <select id="playInstrument" class="btn btn-sm" style="padding:3px 6px;" title="재생 악기">
+              <option value="acoustic_guitar_nylon" selected>클래식 기타</option>
+              <option value="acoustic_grand_piano">피아노</option>
+            </select>
+            <select id="playSpeed" class="btn btn-sm" style="padding:3px 6px;" title="재생 속도">
+              <option value="0.7">0.7x</option>
+              <option value="0.85">0.85x</option>
+              <option value="1" selected>1.0x</option>
+              <option value="1.2">1.2x</option>
+            </select>
+            <button id="playScoreBtn" class="btn btn-sm btn-primary" type="button" disabled>▶ 재생</button>
+            <button id="stopScoreBtn" class="btn btn-sm" type="button" disabled>■ 정지</button>
+            <span style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
             <button id="scoreZoomOutBtn" class="btn btn-sm" type="button" disabled>악보 −</button>
             <span id="scoreZoomLabel" class="page-info">100%</span>
             <button id="scoreZoomInBtn" class="btn btn-sm" type="button" disabled>악보 +</button>
@@ -999,6 +1013,10 @@
         tabButtons: document.querySelectorAll(".tab-btn"),
         tabPanels: document.querySelectorAll(".tab-panel"),
         previewControls: document.getElementById("previewControls"),
+        playInstrument: document.getElementById("playInstrument"),
+        playSpeed: document.getElementById("playSpeed"),
+        playScoreBtn: document.getElementById("playScoreBtn"),
+        stopScoreBtn: document.getElementById("stopScoreBtn"),
         scoreZoomOutBtn: document.getElementById("scoreZoomOutBtn"),
         scoreZoomInBtn: document.getElementById("scoreZoomInBtn"),
         scoreZoomLabel: document.getElementById("scoreZoomLabel"),
@@ -1062,6 +1080,8 @@
         el.convertAllBtn.disabled = !hasPdf || state.isBusy;
 
         el.downloadXmlBtn.disabled = !hasXml;
+        el.playScoreBtn.disabled = !hasXml || !state.osmd;
+        el.stopScoreBtn.disabled = !hasXml || (!playerState.isPlaying && !playerState.isPaused);
         el.scoreZoomOutBtn.disabled = !hasXml || state.scoreZoom <= 0.4;
         el.scoreZoomInBtn.disabled = !hasXml || state.scoreZoom >= 2.0;
         el.formatXmlBtn.disabled = !el.xmlEditor.value.trim();
@@ -1827,19 +1847,24 @@
           throw new Error("OpenSheetMusicDisplay 라이브러리를 불러오지 못했습니다.");
         }
 
+        stopPlayback(true);
         el.osmdContainer.innerHTML = "";
         const osmd = new window.opensheetmusicdisplay.OpenSheetMusicDisplay(el.osmdContainer, {
           autoResize: true,
           backend: "svg",
           drawTitle: true,
           drawComposer: true,
-          drawPartNames: true
+          drawPartNames: true,
+          followCursor: true
         });
         state.osmd = osmd;
 
         await osmd.load(xmlText);
         osmd.Zoom = state.scoreZoom;
         osmd.render();
+        if (osmd.cursor) {
+          osmd.cursor.hide();
+        }
 
         el.scoreZoomLabel.textContent = Math.round(state.scoreZoom * 100) + "%";
         updateControlStates();
@@ -2038,6 +2063,193 @@
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
         addLog("ok", "MusicXML 파일을 다운로드했습니다: " + a.download);
+      });
+
+      /* ---------------- 악보 오디오 재생기 (SoundFont + 내장 기타 물리모델링 폴백) ---------------- */
+      const playerState = {
+        audioCtx: null,
+        instruments: {},
+        isPlaying: false,
+        isPaused: false,
+        timerId: null,
+        activeNodes: [],
+        defaultBpm: 90
+      };
+
+      function getAudioContext() {
+        if (!playerState.audioCtx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) throw new Error("이 브라우저는 오디오 재생을 지원하지 않습니다.");
+          playerState.audioCtx = new AudioCtx();
+        }
+        if (playerState.audioCtx.state === "suspended") {
+          playerState.audioCtx.resume();
+        }
+        return playerState.audioCtx;
+      }
+
+      async function loadSelectedInstrument(instName) {
+        const ctx = getAudioContext();
+        if (playerState.instruments[instName]) return playerState.instruments[instName];
+        if (window.Soundfont) {
+          try {
+            addLog("info", "악기 음원 불러오는 중... (" + (instName === "acoustic_guitar_nylon" ? "클래식 기타" : "피아노") + ")");
+            const inst = await Promise.race([
+              window.Soundfont.instrument(ctx, instName, { soundfont: "MusyngKite" }),
+              new Promise((_, reject) => setTimeout(() => reject(new Error("음원 로드 시간 초과")), 8000))
+            ]);
+            playerState.instruments[instName] = inst;
+            addLog("ok", "고음질 악기 음원이 준비되었습니다.");
+            return inst;
+          } catch (err) {
+            addLog("warn", "외부 음원 로드 실패로 내장 기타 음원을 사용합니다: " + err.message);
+          }
+        }
+        return null;
+      }
+
+      function playFallbackPluck(midiNote, durationSec) {
+        try {
+          const ctx = getAudioContext();
+          const freq = 440 * Math.pow(2, (midiNote - 69) / 12);
+          const now = ctx.currentTime;
+          const dur = Math.max(0.18, Math.min(durationSec, 2.5));
+
+          const osc1 = ctx.createOscillator();
+          const osc2 = ctx.createOscillator();
+          const filter = ctx.createBiquadFilter();
+          const gain = ctx.createGain();
+
+          osc1.type = "triangle";
+          osc1.frequency.setValueAtTime(freq, now);
+          osc2.type = "sine";
+          osc2.frequency.setValueAtTime(freq * 2, now);
+
+          filter.type = "lowpass";
+          filter.frequency.setValueAtTime(Math.min(3400, freq * 5.5), now);
+          filter.frequency.exponentialRampToValueAtTime(Math.max(320, freq * 1.4), now + dur);
+
+          gain.gain.setValueAtTime(0.001, now);
+          gain.gain.linearRampToValueAtTime(0.24, now + 0.012);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+          osc1.connect(filter);
+          osc2.connect(filter);
+          filter.connect(gain);
+          gain.connect(ctx.destination);
+
+          osc1.start(now);
+          osc2.start(now);
+          osc1.stop(now + dur + 0.03);
+          osc2.stop(now + dur + 0.03);
+          playerState.activeNodes.push(osc1, osc2);
+        } catch (e) {}
+      }
+
+      function extractBpmFromXml(xmlText) {
+        const m = String(xmlText || "").match(/tempo\s*=\s*["'](\d+(?:\.\d+)?)["']/i);
+        if (m) {
+          const v = parseFloat(m[1]);
+          if (v >= 30 && v <= 240) return v;
+        }
+        return playerState.defaultBpm;
+      }
+
+      function stopPlayback(hideCursor) {
+        if (playerState.timerId) {
+          clearTimeout(playerState.timerId);
+          playerState.timerId = null;
+        }
+        playerState.isPlaying = false;
+        playerState.isPaused = false;
+        playerState.activeNodes.forEach((n) => {
+          try { if (typeof n.stop === "function") n.stop(); } catch (e) {}
+        });
+        playerState.activeNodes = [];
+        if (state.osmd && state.osmd.cursor) {
+          state.osmd.cursor.reset();
+          if (hideCursor) state.osmd.cursor.hide();
+        }
+        el.playScoreBtn.textContent = "▶ 재생";
+        updateControlStates();
+      }
+
+      function scheduleNextCursorStep(inst, bpm) {
+        if (!playerState.isPlaying || !state.osmd || !state.osmd.cursor) return;
+        const cursor = state.osmd.cursor;
+        if (cursor.Iterator.EndReached) {
+          stopPlayback(true);
+          addLog("ok", "악보 재생이 끝났습니다.");
+          return;
+        }
+
+        const speed = parseFloat(el.playSpeed.value || "1") || 1;
+        const notes = cursor.NotesUnderCursor() || [];
+        const ctx = getAudioContext();
+
+        notes.forEach((note) => {
+          if (!note || note.isRest() || !note.Pitch) return;
+          // OSMD halfTone은 C0 기준이 아니라 Pitch.getHalfTone()에서 +12 보정 필요
+          const midi = note.halfTone + 12;
+          if (!Number.isFinite(midi) || midi < 21 || midi > 108) return;
+          const noteBeats = note.Length ? note.Length.RealValue * 4 : 1;
+          const noteSec = Math.max(0.15, (noteBeats * 60) / (bpm * speed));
+          if (inst) {
+            try {
+              const node = inst.play(midi, ctx.currentTime, { duration: noteSec, gain: 0.9 });
+              if (node) playerState.activeNodes.push(node);
+            } catch (e) {
+              playFallbackPluck(midi, noteSec);
+            }
+          } else {
+            playFallbackPluck(midi, noteSec);
+          }
+        });
+
+        const currentTs = cursor.Iterator.currentTimeStamp ? cursor.Iterator.currentTimeStamp.RealValue : 0;
+        cursor.next();
+        const nextTs = (!cursor.Iterator.EndReached && cursor.Iterator.currentTimeStamp)
+          ? cursor.Iterator.currentTimeStamp.RealValue
+          : currentTs + 0.25;
+        const stepWhole = Math.max(0.03125, nextTs - currentTs);
+        const waitMs = Math.max(60, ((stepWhole * 4 * 60) / (bpm * speed)) * 1000);
+
+        playerState.timerId = setTimeout(() => scheduleNextCursorStep(inst, bpm), waitMs);
+      }
+
+      el.playScoreBtn.addEventListener("click", async () => {
+        if (!state.osmd || !state.osmd.cursor) return;
+
+        if (playerState.isPlaying) {
+          if (playerState.timerId) {
+            clearTimeout(playerState.timerId);
+            playerState.timerId = null;
+          }
+          playerState.isPlaying = false;
+          playerState.isPaused = true;
+          el.playScoreBtn.textContent = "▶ 계속";
+          updateControlStates();
+          return;
+        }
+
+        el.playScoreBtn.disabled = true;
+        const instName = el.playInstrument.value || "acoustic_guitar_nylon";
+        const inst = await loadSelectedInstrument(instName);
+        const bpm = extractBpmFromXml(state.currentXml);
+
+        if (!playerState.isPaused) {
+          state.osmd.cursor.reset();
+        }
+        state.osmd.cursor.show();
+        playerState.isPlaying = true;
+        playerState.isPaused = false;
+        el.playScoreBtn.textContent = "⏸ 일시정지";
+        updateControlStates();
+        scheduleNextCursorStep(inst, bpm);
+      });
+
+      el.stopScoreBtn.addEventListener("click", () => {
+        stopPlayback(true);
       });
 
       loadSettings();

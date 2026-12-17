@@ -1463,37 +1463,59 @@
         }
 
         if (provider === "gemini") {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const res = await fetch(endpoint, {
-            method: "POST",
-            signal,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [
-                {
-                  parts: [
-                    { text: promptText },
-                    { inline_data: { mime_type: mimeType, data: base64Data } }
-                  ]
-                }
-              ],
-              generationConfig: {
-                temperature: 0.1,
-                maxOutputTokens: 8192
-              }
-            })
-          });
+          const fallbackPool = [
+            model,
+            "gemini-3.5-flash-lite",
+            "gemini-3.6-flash",
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite"
+          ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
 
-          const json = await res.json().catch(() => ({}));
-          if (!res.ok) {
-            throw new Error((json.error && json.error.message) || ("Gemini API 요청 실패 (HTTP " + res.status + ")"));
+          let lastErrMsg = "";
+          for (let i = 0; i < fallbackPool.length; i++) {
+            const tryModel = fallbackPool[i];
+            if (i > 0) {
+              addLog("warn", "모델 혼잡/오류로 대체 모델(" + tryModel + ")로 자동 재시도합니다.");
+            }
+            const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(tryModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const res = await fetch(endpoint, {
+              method: "POST",
+              signal,
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [
+                  {
+                    parts: [
+                      { text: promptText },
+                      { inline_data: { mime_type: mimeType, data: base64Data } }
+                    ]
+                  }
+                ],
+                generationConfig: {
+                  temperature: 0.1,
+                  maxOutputTokens: 8192
+                }
+              })
+            });
+
+            const json = await res.json().catch(() => ({}));
+            if (!res.ok) {
+              lastErrMsg = (json.error && json.error.message) || ("Gemini API 요청 실패 (HTTP " + res.status + ")");
+              const isRetryable = res.status === 429 || res.status === 503 || res.status === 404 ||
+                /high demand|overloaded|unavailable|not found|deprecated|not supported/i.test(lastErrMsg);
+              if (isRetryable && i < fallbackPool.length - 1) {
+                continue;
+              }
+              throw new Error(lastErrMsg);
+            }
+            const parts = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts;
+            const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
+            if (!text) {
+              throw new Error("Gemini 응답이 비어 있습니다.");
+            }
+            return text;
           }
-          const parts = json.candidates && json.candidates[0] && json.candidates[0].content && json.candidates[0].content.parts;
-          const text = Array.isArray(parts) ? parts.map((p) => p.text || "").join("") : "";
-          if (!text) {
-            throw new Error("Gemini 응답이 비어 있습니다.");
-          }
-          return text;
+          throw new Error(lastErrMsg || "Gemini API 요청에 실패했습니다.");
         }
 
         if (provider === "anthropic") {
